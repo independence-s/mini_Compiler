@@ -11,13 +11,15 @@
 
 namespace minic {
 
-//符号信息
-struct Symbol{
-    DataType type;
+// 符号信息。数组的 dataType 是元素类型，arraySize 是元素个数；
+// 非数组对象的 arraySize 为 0。
+struct Symbol {
+    Type dataType;
+    std::size_t arraySize = 0;
     SourceLocation declarationLocation;
 };
 
-class SymbolTable{
+class SymbolTable {
 public:
 
     //进入一个新的作用域
@@ -26,10 +28,11 @@ public:
     //退出当前作用域
     void exitScope();
 
-    //声明变量
+    //声明变量（对象或数组）
     bool declare(
         const std::string& name,
-        DataType type,
+        Type dataType,
+        std::size_t arraySize,
         SourceLocation location
     );
 
@@ -41,8 +44,9 @@ public:
 
 private:
     //作用域栈
-    std::vector<std::unordered_map<std::string,Symbol>> scopes_;
+    std::vector<std::unordered_map<std::string, Symbol>> scopes_;
 };
 
-}
+} // namespace minic
+
 #endif

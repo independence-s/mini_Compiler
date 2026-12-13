@@ -17,7 +17,11 @@ const std::unordered_map<std::string,TokenKind> keywords = {
     {"while", TokenKind::KwWhile},
     {"if",    TokenKind::KwIf},
     {"else",  TokenKind::KwElse},
-    {"for",   TokenKind::KwFor}
+    {"for",   TokenKind::KwFor},
+    {"return", TokenKind::KwReturn},
+    {"void",  TokenKind::KwVoid},
+    {"const", TokenKind::KwConst},
+    {"extern", TokenKind::KwExtern}
 };
 
 bool isLetter(char c){
@@ -277,6 +281,8 @@ Token Lexer::scanToken() {
 
         case '{': kind = TokenKind::LBrace; break;
         case '}': kind = TokenKind::RBrace; break;
+        case '[': kind = TokenKind::LBracket; break;
+        case ']': kind = TokenKind::RBracket; break;
 
         case ';': kind = TokenKind::Semicolon; break;
         case ',': kind = TokenKind::Comma; break;
@@ -312,16 +318,7 @@ Token Lexer::scanToken() {
             break;
 
         case '&':
-
-            if (!match('&')) {
-                error(
-                    startLine,
-                    startColumn,
-                    "不支持单独的 &"
-                );
-            }
-
-            kind = TokenKind::AndAnd;
+            kind = match('&') ? TokenKind::AndAnd : TokenKind::Ampersand;
             break;
 
         case '|':

@@ -14,13 +14,16 @@ Additive    → Multiplicative ((+ | -) Multiplicative)*
 
 Multiplicative → Unary ((* | / | %) Unary)*
 
-Unary       → (- | !) Unary | Primary
-
-Primary     → id | num | real | char | (Expression)
+Unary       → (- | ! | & | *) Unary | Postfix
+Postfix     → Primary ([Expression] | (ArgumentList?))*
+Primary     → id | num | real | char | string | (Expression)
 */
 
 #include "parser.hpp"
 
+#include <charconv>
+#include <cstdint>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -133,49 +136,57 @@ const Token& Parser::expect(TokenKind kind,const std::string& message) {
 // 3. 程序入口
 std::unique_ptr<Program> Parser::parseProgram() {
 
-    // Program -> int main() Block
-
-    const Token& returnType =
-        expect(
-            TokenKind::KwInt,
-            "程序必须以 int main() 开始"
-        );
-
-    const Token& functionName =
-        expect(
-            TokenKind::Identifier,
-            "缺少入口函数名称 main"
-        );
-
-    if (functionName.lexeme != "main") {
-        errorAt(
-            functionName,
-            "入口函数必须命名为 main"
-        );
+    // Program -> Function+
+    if (isAtEnd()) {
+        error("源文件缺少函数声明或定义");
     }
-
-    expect(TokenKind::LParen, "main 后面缺少左括号");
-
-    expect(TokenKind::RParen, "main 参数列表必须为空");
-
     auto program = std::make_unique<Program>();
-
-    program->location = {
-        returnType.line,
-        returnType.column
-    };
-
-    program->body = parseBlock();
-
-    // 确保源程序已经完全解析
-    expect(
-        TokenKind::End,
-        "程序结束后存在多余内容"
-    );
-
+    program->location = {peek().line, peek().column};
+    while (!isAtEnd()) {
+        program->functions.push_back(parseFunction());
+    }
     return program;
 }
 
+
+bool Parser::isTypeSpecifier() const {
+    return check(TokenKind::KwInt) || check(TokenKind::KwFloat) ||
+           check(TokenKind::KwChar) || check(TokenKind::KwConst);
+}
+
+Type Parser::parseBaseType() {
+    const bool readOnly = match({TokenKind::KwConst});
+    const auto& token = advance();
+    switch (token.kind) {
+        case TokenKind::KwInt:   return {DataType::Int, false, readOnly};
+        case TokenKind::KwFloat: return {DataType::Float, false, readOnly};
+        case TokenKind::KwChar:  return {DataType::Char, false, readOnly};
+        default: errorAt(token, "不支持的数据类型");
+    }
+}
+
+FunctionDecl Parser::parseFunction() {
+    match({TokenKind::KwExtern});
+    Type result = parseBaseType();
+    result.isPointer = match({TokenKind::Star});
+    if (result.isConst && !result.isPointer) {
+        error("当前仅支持指针指向 const 类型");
+    }
+    const auto& name = expect(TokenKind::Identifier, "缺少函数名称");
+    expect(TokenKind::LParen, "函数名称后缺少左括号（不支持全局变量）");
+
+    FunctionDecl function{result, name.lexeme, {}, nullptr, {name.line, name.column}};
+    if (!match({TokenKind::KwVoid}) && !check(TokenKind::RParen)) {
+        do {
+            function.parameters.push_back(parseDeclarator(parseBaseType(), true));
+        } while (match({TokenKind::Comma}));
+    }
+    expect(TokenKind::RParen, "函数参数列表缺少右括号");
+    if (!match({TokenKind::Semicolon})) {
+        function.body = parseBlock();
+    }
+    return function;
+}
 
 // 4. 代码块
 std::unique_ptr<BlockStmt> Parser::parseBlock() {
@@ -194,11 +205,7 @@ std::unique_ptr<BlockStmt> Parser::parseBlock() {
 
 
     // 首先解析变量声明
-    while (
-        check(TokenKind::KwInt) ||
-        check(TokenKind::KwFloat) ||
-        check(TokenKind::KwChar)
-    ) {
+    while (isTypeSpecifier()) {
 
         auto declarations = parseDeclaration();
 
@@ -229,57 +236,49 @@ std::unique_ptr<BlockStmt> Parser::parseBlock() {
 
 // 5. 变量声明
 
-std::vector<VarDecl> Parser::parseDeclaration() {
-
-    // Decl -> Type IdList ;
-
-    Token typeToken = advance();
-
-    DataType type;
-
-    switch (typeToken.kind) {
-
-        case TokenKind::KwInt:
-            type = DataType::Int;
-            break;
-
-        case TokenKind::KwFloat:
-            type = DataType::Float;
-            break;
-
-        case TokenKind::KwChar:
-            type = DataType::Char;
-            break;
-
-        default:
-            error("不支持的数据类型");
+VarDecl Parser::parseDeclarator(Type type, bool parameter) {
+    type.isPointer = match({TokenKind::Star});
+    VarDecl declaration{type, {}, {peek().line, peek().column}};
+    if (!parameter || check(TokenKind::Identifier)) {
+        declaration.name = expect(TokenKind::Identifier, "变量声明缺少变量名称").lexeme;
     }
+    if (match({TokenKind::LBracket})) {
+        if (type.isPointer) {
+            error("不支持指针数组");
+        }
+        if (!parameter || !check(TokenKind::RBracket)) {
+            const auto& extent = expect(TokenKind::IntegerLiteral, "数组大小必须是正整数字面量");
+            auto* begin = extent.lexeme.data();
+            auto* end = begin + extent.lexeme.size();
+            std::size_t count = 0;
+            const auto parsed = std::from_chars(begin, end, count);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || count == 0 ||
+                count > std::numeric_limits<std::int32_t>::max()) {
+                errorAt(extent, "数组大小超出范围");
+            }
+            if (!parameter) {
+                declaration.arraySize = count;
+            }
+        }
+        expect(TokenKind::RBracket, "数组声明缺少右方括号");
+        declaration.dataType.isPointer = parameter;
+    }
+    if (declaration.dataType.isConst && !declaration.dataType.isPointer) {
+        error("当前仅支持指针指向 const 类型");
+    }
+    if (!parameter && match({TokenKind::Assign})) {
+        declaration.initializer = parseExpression();
+    }
+    return declaration;
+}
 
-
+std::vector<VarDecl> Parser::parseDeclaration() {
+    const auto type = parseBaseType();
     std::vector<VarDecl> declarations;
-
     do {
-
-        const Token& name =
-            expect(
-                TokenKind::Identifier,
-                "变量声明缺少变量名称"
-            );
-
-        declarations.push_back({
-            type,
-            name.lexeme,
-            {name.line, name.column}
-        });
-
+        declarations.push_back(parseDeclarator(type, false));
     } while (match({TokenKind::Comma}));
-
-
-    expect(
-        TokenKind::Semicolon,
-        "变量声明后缺少分号"
-    );
-
+    expect(TokenKind::Semicolon, "变量声明后缺少分号");
     return declarations;
 }
 
@@ -301,50 +300,33 @@ StmtPtr Parser::parseStatement() {
         return parseWhile();
     }
 
+    if (check(TokenKind::KwReturn)) {
+        return parseReturn();
+    }
+
     if (
         check(TokenKind::Identifier) &&
-        peek().lexeme == "write"
+        peek().lexeme == "write" && peek(1).kind == TokenKind::LParen
     ) {
         return parseWrite();
     }
 
-    if (check(TokenKind::Identifier)) {
-        return parseAssignment();
-    }
-
-    error("无法识别的语句");
+    return parseExpressionStatement();
 }
 
 
 // 7. 赋值语句
 
-StmtPtr Parser::parseAssignment() {
-
-    // Assign -> id = Expression ;
-
-    const Token& name =
-        expect(
-            TokenKind::Identifier,
-            "赋值语句缺少变量名称"
-        );
-
-    expect(
-        TokenKind::Assign,
-        "赋值语句缺少赋值运算符"
-    );
-
-    auto value = parseExpression();
-
-    expect(
-        TokenKind::Semicolon,
-        "赋值语句缺少分号"
-    );
-
-    return std::make_unique<AssignStmt>(
-        name.lexeme,
-        std::move(value),
-        SourceLocation{name.line, name.column}
-    );
+StmtPtr Parser::parseExpressionStatement() {
+    auto expression = parseExpression();
+    const auto loc = expression->location;
+    if (match({TokenKind::Assign})) {
+        auto value = parseExpression();
+        expect(TokenKind::Semicolon, "赋值语句缺少分号");
+        return std::make_unique<AssignStmt>(std::move(expression), std::move(value), loc);
+    }
+    expect(TokenKind::Semicolon, "表达式语句缺少分号");
+    return std::make_unique<ExprStmt>(std::move(expression), loc);
 }
 
 
@@ -380,11 +362,37 @@ StmtPtr Parser::parseWrite() {
 }
 
 
+StmtPtr Parser::parseReturn() {
+    // Return -> return Expression ;
+    const Token& keyword = advance();
+    if (check(TokenKind::Semicolon)) {
+        error("return 缺少返回表达式");
+    }
+    auto expression = parseExpression();
+    expect(TokenKind::Semicolon, "return 语句缺少分号");
+    return std::make_unique<ReturnStmt>(
+        std::move(expression), SourceLocation{keyword.line, keyword.column}
+    );
+}
+
+
+// Normalize a single controlled statement to the same AST as a braced body.
+std::unique_ptr<BlockStmt> Parser::parseControlledBlock() {
+    if (check(TokenKind::LBrace)) {
+        return parseBlock();
+    }
+    auto block = std::make_unique<BlockStmt>(SourceLocation{peek().line, peek().column});
+    if (!match({TokenKind::Semicolon})) {
+        block->statements.push_back(parseStatement());
+    }
+    return block;
+}
+
 // 9. IF 语句
 
 StmtPtr Parser::parseIf() {
 
-    // If -> if ( Expression ) Block (else Block)?
+    // If -> if ( Expression ) Statement (else Statement)?
 
     const Token& keyword = advance();
 
@@ -400,12 +408,12 @@ StmtPtr Parser::parseIf() {
         "if 条件缺少右括号"
     );
 
-    auto thenBranch = parseBlock();
+    auto thenBranch = parseControlledBlock();
 
     std::unique_ptr<BlockStmt> elseBranch;
 
     if (match({TokenKind::KwElse})) {
-        elseBranch = parseBlock();
+        elseBranch = parseControlledBlock();
     }
 
     return std::make_unique<IfStmt>(
@@ -420,7 +428,7 @@ StmtPtr Parser::parseIf() {
 // 10. WHILE 语句
 StmtPtr Parser::parseWhile() {
 
-    // While -> while ( Expression ) Block
+    // While -> while ( Expression ) Statement
 
     const Token& keyword = advance();
 
@@ -436,7 +444,7 @@ StmtPtr Parser::parseWhile() {
         "while 条件缺少右括号"
     );
 
-    auto body = parseBlock();
+    auto body = parseControlledBlock();
 
     return std::make_unique<WhileStmt>(
         std::move(condition),
@@ -665,29 +673,44 @@ ExprPtr Parser::parseMultiplicative() {
 // 18. 一元运算
 
 ExprPtr Parser::parseUnary() {
-
-    if (
-        check(TokenKind::Minus) ||
-        check(TokenKind::Not)
-    ) {
-
-        Token op = advance();
-
-        UnaryOp operation =
-            op.kind == TokenKind::Minus
-                ? UnaryOp::Negate
-                : UnaryOp::LogicalNot;
-
-        auto operand = parseUnary();
-
-        return std::make_unique<UnaryExpr>(
-            operation,
-            std::move(operand),
-            SourceLocation{op.line, op.column}
-        );
+    const auto& token = peek();
+    UnaryOp op;
+    switch (token.kind) {
+        case TokenKind::Minus:     op = UnaryOp::Negate; break;
+        case TokenKind::Not:       op = UnaryOp::LogicalNot; break;
+        case TokenKind::Ampersand: op = UnaryOp::AddressOf; break;
+        case TokenKind::Star:      op = UnaryOp::Dereference; break;
+        default: return parsePostfix();
     }
+    advance();
+    return std::make_unique<UnaryExpr>(op, parseUnary(), SourceLocation{token.line, token.column});
+}
 
-    return parsePrimary();
+ExprPtr Parser::parsePostfix() {
+    auto expression = parsePrimary();
+    for (;;) {
+        if (match({TokenKind::LBracket})) {
+            auto index = parseExpression();
+            expect(TokenKind::RBracket, "下标表达式缺少右方括号");
+            const auto loc = expression->location;
+            expression = std::make_unique<SubscriptExpr>(std::move(expression), std::move(index), loc);
+        } else if (match({TokenKind::LParen})) {
+            const auto* id = dynamic_cast<const IdentifierExpr*>(expression.get());
+            if (!id) {
+                error("只支持直接调用具名函数");
+            }
+            std::vector<ExprPtr> arguments;
+            if (!check(TokenKind::RParen)) {
+                do {
+                    arguments.push_back(parseExpression());
+                } while (match({TokenKind::Comma}));
+            }
+            expect(TokenKind::RParen, "函数调用缺少右括号");
+            expression = std::make_unique<CallExpr>(id->name, std::move(arguments), id->location);
+        } else {
+            return expression;
+        }
+    }
 }
 
 
@@ -698,7 +721,8 @@ ExprPtr Parser::parsePrimary() {
     if (
         check(TokenKind::IntegerLiteral) ||
         check(TokenKind::RealLiteral) ||
-        check(TokenKind::CharacterLiteral)
+        check(TokenKind::CharacterLiteral) ||
+        check(TokenKind::StringLiteral)
     ) {
 
         Token token = advance();
@@ -717,6 +741,10 @@ ExprPtr Parser::parsePrimary() {
 
             case TokenKind::CharacterLiteral:
                 kind = LiteralKind::Character;
+                break;
+
+            case TokenKind::StringLiteral:
+                kind = LiteralKind::String;
                 break;
 
             default:

@@ -3,6 +3,9 @@ build/
 /build-llvm/
 cmake-build-*/
 
+# 项目本地的第三方工具
+/.tools/
+
 # CMake 缓存
 CMakeCache.txt
 CMakeFiles/

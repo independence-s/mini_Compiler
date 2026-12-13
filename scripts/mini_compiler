@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# PRoot runs host executables from /host-rootfs natively. Keep the host tool
+# search path scoped to MiniC; the Alpine shell still uses its own tools.
+if [ -z "${MINIC_HOST_BINARY:-}" ] || [ ! -x "$MINIC_HOST_BINARY" ]; then
+    printf 'Host MiniC is not built. See docs/riscv-shell.md.\n' >&2
+    exit 1
+fi
+
+PATH="/host-rootfs/usr/bin:/host-rootfs/bin:$PATH" exec "$MINIC_HOST_BINARY" "$@"

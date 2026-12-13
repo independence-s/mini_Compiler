@@ -2,6 +2,7 @@
 #ifndef MINIC_AST_HPP
 #define MINIC_AST_HPP
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,7 +35,8 @@ using ExprPtr = std::unique_ptr<Expr>;
 enum class LiteralKind {
     Integer,
     Real,
-    Character
+    Character,
+    String
 };
 
 class LiteralExpr : public Expr {
@@ -64,6 +66,24 @@ public:
         name(std::move(name)) {}
 };
 
+
+class CallExpr : public Expr {
+public:
+    std::string callee;
+    std::vector<ExprPtr> arguments;
+
+    CallExpr(std::string name, std::vector<ExprPtr> arguments, SourceLocation loc)
+        : Expr(loc), callee(std::move(name)), arguments(std::move(arguments)) {}
+};
+
+class SubscriptExpr : public Expr {
+public:
+    ExprPtr base;
+    ExprPtr index;
+
+    SubscriptExpr(ExprPtr base, ExprPtr index, SourceLocation loc)
+        : Expr(loc), base(std::move(base)), index(std::move(index)) {}
+};
 
 // 二元运算符
 enum class BinaryOp {
@@ -103,7 +123,9 @@ public:
 // 一元运算符
 enum class UnaryOp {
     Negate,
-    LogicalNot
+    LogicalNot,
+    AddressOf,
+    Dereference
 };
 
 
@@ -138,18 +160,30 @@ using StmtPtr = std::unique_ptr<Stmt>;
 
 
 // 数据类型
-enum class DataType {
-    Int,
-    Float,
-    Char
+enum class DataType { Int, Float, Char, Bool, Error };
+
+// Only one level of pointer is modeled. For a pointer, const qualifies its pointee.
+struct Type {
+    DataType base;
+    bool isPointer;
+    bool isConst;
+
+    constexpr Type(DataType base = DataType::Int, bool pointer = false, bool readOnly = false)
+        : base(base), isPointer(pointer), isConst(readOnly) {}
 };
 
+constexpr bool operator==(Type a, Type b) {
+    return a.base == b.base && a.isPointer == b.isPointer && a.isConst == b.isConst;
+}
+constexpr bool operator!=(Type a, Type b) { return !(a == b); }
 
-// 变量声明
+// An array is a local object with a positive extent; parameters have already decayed.
 struct VarDecl {
-    DataType dataType;
+    Type dataType;
     std::string name;
     SourceLocation location;
+    std::size_t arraySize = 0;
+    ExprPtr initializer = nullptr;
 };
 
 
@@ -167,16 +201,19 @@ public:
 // 赋值语句
 class AssignStmt : public Stmt {
 public:
-    std::string name;
+    ExprPtr target;
     ExprPtr value;
 
-    AssignStmt(
-        std::string name,
-        ExprPtr value,
-        SourceLocation loc
-    ) : Stmt(loc),
-        name(std::move(name)),
-        value(std::move(value)) {}
+    AssignStmt(ExprPtr target, ExprPtr value, SourceLocation loc)
+        : Stmt(loc), target(std::move(target)), value(std::move(value)) {}
+};
+
+class ExprStmt : public Stmt {
+public:
+    ExprPtr expression;
+
+    ExprStmt(ExprPtr expression, SourceLocation loc)
+        : Stmt(loc), expression(std::move(expression)) {}
 };
 
 
@@ -190,6 +227,16 @@ public:
         SourceLocation loc
     ) : Stmt(loc),
         expression(std::move(expression)) {}
+};
+
+
+// 返回语句
+class ReturnStmt : public Stmt {
+public:
+    ExprPtr expression;
+
+    ReturnStmt(ExprPtr expression, SourceLocation loc)
+        : Stmt(loc), expression(std::move(expression)) {}
 };
 
 
@@ -229,13 +276,19 @@ public:
 };
 
 
-// 3. 整个程序
+struct FunctionDecl {
+    Type resultType;
+    std::string name;
+    std::vector<VarDecl> parameters;
+    std::unique_ptr<BlockStmt> body; // null for a prototype
+    SourceLocation location;
+};
 
+// 3. 一个翻译单元
 class Program {
 public:
     SourceLocation location;
-
-    std::unique_ptr<BlockStmt> body;
+    std::vector<FunctionDecl> functions;
 };
 
 // 4. AST 输出

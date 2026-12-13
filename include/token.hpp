@@ -20,6 +20,10 @@ enum class TokenKind : int {
     KwIf    = 111,
     KwElse  = 112,
     KwFor   = 113,
+    KwReturn = 114,
+    KwVoid = 115,
+    KwConst = 116,
+    KwExtern = 117,
 
     // 括号
     LParen = 201,
@@ -41,12 +45,15 @@ enum class TokenKind : int {
     AndAnd      = 217,
     OrOr        = 218,
     Assign      = 219,
+    Ampersand   = 220,
 
     // 界符
     LBrace    = 301,
     RBrace    = 302,
     Semicolon = 303,
     Comma     = 304,
+    LBracket  = 305,
+    RBracket  = 306,
 
     // 常量与标识符
     IntegerLiteral   = 400,

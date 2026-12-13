@@ -13,13 +13,26 @@ void indent(int level) {
     }
 }
 
-const char* typeName(DataType type) {
-    switch (type) {
-        case DataType::Int:   return "int";
-        case DataType::Float: return "float";
-        case DataType::Char:  return "char";
+std::string typeName(Type type) {
+    const char* base = "unknown";
+    switch (type.base) {
+        case DataType::Int:   base = "int"; break;
+        case DataType::Float: base = "float"; break;
+        case DataType::Char:  base = "char"; break;
+        case DataType::Bool:  base = "bool"; break;
+        case DataType::Error: break;
     }
-    return "unknown";
+    return std::string(type.isConst ? "const " : "") + base + (type.isPointer ? "*" : "");
+}
+
+const char* unaryOpName(UnaryOp op) {
+    switch (op) {
+        case UnaryOp::Negate:      return "-";
+        case UnaryOp::LogicalNot:  return "!";
+        case UnaryOp::AddressOf:   return "&";
+        case UnaryOp::Dereference: return "*";
+    }
+    return "?";
 }
 
 const char* binaryOpName(BinaryOp op) {
@@ -62,6 +75,10 @@ void printExpr(const Expr& expr, int level) {
             case LiteralKind::Character:
                 std::cout << "CHAR ";
                 break;
+
+            case LiteralKind::String:
+                std::cout << "STRING ";
+                break;
         }
 
         std::cout << node->value << '\n';
@@ -72,6 +89,23 @@ void printExpr(const Expr& expr, int level) {
 
         indent(level);
         std::cout << "IDENT " << node->name << '\n';
+        return;
+    }
+
+    if (auto* node = dynamic_cast<const CallExpr*>(&expr)) {
+        indent(level);
+        std::cout << "CALL " << node->callee << '\n';
+        for (const auto& argument : node->arguments) {
+            printExpr(*argument, level + 2);
+        }
+        return;
+    }
+
+    if (auto* node = dynamic_cast<const SubscriptExpr*>(&expr)) {
+        indent(level);
+        std::cout << "SUBSCRIPT\n";
+        printExpr(*node->base, level + 2);
+        printExpr(*node->index, level + 2);
         return;
     }
 
@@ -93,7 +127,7 @@ void printExpr(const Expr& expr, int level) {
         indent(level);
 
         std::cout << "UNARY "
-                  << (node->op == UnaryOp::Negate? "-": "!")
+                  << unaryOpName(node->op)
                   << '\n';
 
         printExpr(*node->operand, level + 2);
@@ -119,9 +153,18 @@ void printStmt(const Stmt& stmt, int level) {
     if (auto* node = dynamic_cast<const AssignStmt*>(&stmt)) {
 
         indent(level);
-        std::cout << "ASSIGN " << node->name << '\n';
-
+        if (const auto* id = dynamic_cast<const IdentifierExpr*>(node->target.get())) {
+            std::cout << "ASSIGN " << id->name << '\n';
+        } else {
+            std::cout << "ASSIGN\n";
+            printExpr(*node->target, level + 2);
+        }
         printExpr(*node->value, level + 2);
+        return;
+    }
+
+    if (auto* node = dynamic_cast<const ExprStmt*>(&stmt)) {
+        printExpr(*node->expression, level);
         return;
     }
 
@@ -130,6 +173,13 @@ void printStmt(const Stmt& stmt, int level) {
         indent(level);
         std::cout << "WRITE\n";
 
+        printExpr(*node->expression, level + 2);
+        return;
+    }
+
+    if (auto* node = dynamic_cast<const ReturnStmt*>(&stmt)) {
+        indent(level);
+        std::cout << "RETURN\n";
         printExpr(*node->expression, level + 2);
         return;
     }
@@ -199,8 +249,14 @@ void printBlock(const BlockStmt& block, int level) {
             std::cout << "VAR_DECL "
                       << typeName(decl.dataType)
                       << " "
-                      << decl.name
-                      << '\n';
+                      << decl.name;
+            if (decl.arraySize) {
+                std::cout << '[' << decl.arraySize << ']';
+            }
+            std::cout << '\n';
+            if (decl.initializer) {
+                printExpr(*decl.initializer, level + 6);
+            }
         }
     }
 
@@ -222,8 +278,15 @@ void astPrint(const Program& program) {
 
     std::cout << "PROGRAM\n";
 
-    if (program.body) {
-        printBlock(*program.body, 2);
+    for (const auto& function : program.functions) {
+        std::cout << "  " << (function.body ? "FUNCTION " : "PROTOTYPE ")
+                  << typeName(function.resultType) << ' ' << function.name << '\n';
+        for (const auto& parameter : function.parameters) {
+            std::cout << "    PARAM " << typeName(parameter.dataType) << ' ' << parameter.name << '\n';
+        }
+        if (function.body) {
+            printBlock(*function.body, 4);
+        }
     }
 }
 

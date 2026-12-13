@@ -32,11 +32,17 @@ private:
     [[noreturn]] void error(const std::string& message) const;
     [[noreturn]] void errorAt(const Token& token, const std::string& message) const;
 
+    bool isTypeSpecifier() const;
+    Type parseBaseType();
+    FunctionDecl parseFunction();
+    VarDecl parseDeclarator(Type type, bool parameter);
     std::unique_ptr<BlockStmt> parseBlock();
+    std::unique_ptr<BlockStmt> parseControlledBlock();
     std::vector<VarDecl> parseDeclaration();
     StmtPtr parseStatement();
-    StmtPtr parseAssignment();
+    StmtPtr parseExpressionStatement();
     StmtPtr parseWrite();
+    StmtPtr parseReturn();
     StmtPtr parseIf();
     StmtPtr parseWhile();
 
@@ -48,6 +54,7 @@ private:
     ExprPtr parseAdditive();
     ExprPtr parseMultiplicative();
     ExprPtr parseUnary();
+    ExprPtr parsePostfix();
     ExprPtr parsePrimary();
 };
 

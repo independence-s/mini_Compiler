@@ -1,4 +1,3 @@
-
 #include "symbol_table.hpp"
 
 #include <stdexcept>
@@ -26,7 +25,8 @@ void SymbolTable::exitScope() {
 // 声明变量
 bool SymbolTable::declare(
     const std::string& name,
-    DataType type,
+    Type dataType,
+    std::size_t arraySize,
     SourceLocation location
 ) {
 
@@ -44,7 +44,7 @@ bool SymbolTable::declare(
     // 插入符号
     currentScope.emplace(
         name,
-        Symbol{type, location}
+        Symbol{dataType, arraySize, location}
     );
 
     return true;
